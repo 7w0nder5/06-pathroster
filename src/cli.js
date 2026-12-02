@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 
-import { pathToFileURL } from "node:url";
+import { realpathSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { createManifest, verifyManifest } from "./core.js";
 import { PathRosterError } from "./errors.js";
 
@@ -79,9 +80,15 @@ export async function run(argv, streams = process) {
   }
 }
 
-const isMain = process.argv[1]
-  && import.meta.url === pathToFileURL(process.argv[1]).href;
+function isMainModule() {
+  if (!process.argv[1]) return false;
+  try {
+    return realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url));
+  } catch {
+    return false;
+  }
+}
 
-if (isMain) {
+if (isMainModule()) {
   process.exitCode = await run(process.argv.slice(2));
 }

@@ -124,7 +124,11 @@ try {
   assert.equal(launcherStats.isFile() || launcherStats.isSymbolicLink(), true);
 
   const runPathRoster = (args, expectedStatus = 0) => {
-    const result = spawnSync(process.execPath, [installedCli, ...args], {
+    const executable = process.platform === "win32" ? process.execPath : launcher;
+    const executableArgs = process.platform === "win32"
+      ? [installedCli, ...args]
+      : args;
+    const result = spawnSync(executable, executableArgs, {
       cwd: workDirectory,
       encoding: "utf8",
       maxBuffer: 4 * 1024 * 1024,
