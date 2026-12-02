@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import {
   mkdir,
+  lstat,
   mkdtemp,
   readFile,
   rm,
@@ -98,15 +99,45 @@ try {
     tarball,
   ], cacheDirectory);
 
-  const runPathRoster = (args, expectedStatus = 0) => runNpm([
-    "exec",
-    "--offline",
-    "--prefix",
+  const installedPackageDirectory = join(
     installDirectory,
-    "--",
-    "pathroster",
-    ...args,
-  ], cacheDirectory, expectedStatus);
+    "node_modules",
+    artifact.name,
+  );
+  const installedPackage = JSON.parse(await readFile(
+    join(installedPackageDirectory, "package.json"),
+    "utf8",
+  ));
+  assert.equal(installedPackage.bin.pathroster, "src/cli.js");
+  const installedCli = resolve(
+    installedPackageDirectory,
+    installedPackage.bin.pathroster,
+  );
+  assert.equal((await lstat(installedCli)).isFile(), true);
+  const launcher = join(
+    installDirectory,
+    "node_modules",
+    ".bin",
+    process.platform === "win32" ? "pathroster.cmd" : "pathroster",
+  );
+  const launcherStats = await lstat(launcher);
+  assert.equal(launcherStats.isFile() || launcherStats.isSymbolicLink(), true);
+
+  const runPathRoster = (args, expectedStatus = 0) => {
+    const result = spawnSync(process.execPath, [installedCli, ...args], {
+      cwd: workDirectory,
+      encoding: "utf8",
+      maxBuffer: 4 * 1024 * 1024,
+    });
+    if (result.error) throw result.error;
+    assert.equal(result.signal, null);
+    assert.equal(
+      result.status,
+      expectedStatus,
+      `installed pathroster exited ${result.status}, expected ${expectedStatus}: ${result.stderr}`,
+    );
+    return result;
+  };
 
   const version = runPathRoster(["--version"]);
   assert.equal(version.stdout, "0.1.0\n");

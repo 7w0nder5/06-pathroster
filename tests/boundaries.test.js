@@ -259,7 +259,15 @@ test("non-UTF-8 filesystem names fail on byte-name platforms", async (t) => {
     Buffer.from("/"),
     Buffer.from([0xff]),
   ]);
-  await fs.writeFile(invalidPath, "x");
+  try {
+    await fs.writeFile(invalidPath, "x");
+  } catch (error) {
+    if (error?.code === "EILSEQ") {
+      t.skip("filesystem rejects non-UTF-8 byte names with EILSEQ");
+      return;
+    }
+    throw error;
+  }
   await assertPathRosterRejects(
     scanRoot(root),
     "INVALID_UTF8_NAME",
@@ -298,12 +306,13 @@ test("a file mutation observed during hashing fails the scan", async (t) => {
   const { root } = await makeRoot(t);
   const file = join(root, "changing.bin");
   await fs.writeFile(file, Buffer.alloc(128 * 1024, 0x31));
+  const canonicalFile = await fs.realpath(file);
 
   const originalOpen = fs.open;
   let changed = false;
   fs.open = async function openAndMutate(target, ...args) {
     const handle = await originalOpen.call(this, target, ...args);
-    if (target === file) {
+    if (target === canonicalFile) {
       const originalRead = handle.read.bind(handle);
       handle.read = async (...readArgs) => {
         const result = await originalRead(...readArgs);
