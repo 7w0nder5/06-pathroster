@@ -1,0 +1,33 @@
+{
+  "name": "pathroster",
+  "version": "0.1.0",
+  "description": "Create and verify deterministic SHA-256 manifests for ordinary repository files.",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "bin": {
+    "pathroster": "src/cli.js"
+  },
+  "files": [
+    "src",
+    "LICENSE",
+    "README.md"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "check": "node scripts/check.js",
+    "test": "node --test",
+    "test:package": "node scripts/package-smoke.js",
+    "test:coverage": "node --test --experimental-test-coverage",
+    "test:coverage:gate": "node --test --experimental-test-coverage --test-coverage-lines=90 --test-coverage-branches=80 --test-coverage-functions=90"
+  },
+  "keywords": [
+    "integrity",
+    "manifest",
+    "repository",
+    "sha256",
+    "verification"
+  ]
+}

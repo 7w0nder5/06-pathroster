@@ -1,0 +1,442 @@
+import assert from "node:assert/strict";
+import { appendFileSync, promises as fs } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { join, resolve } from "node:path";
+import test from "node:test";
+import { createManifest, verifyManifest } from "../src/core.js";
+import { PathRosterError } from "../src/errors.js";
+import { parseManifest } from "../src/manifest.js";
+import {
+  MAX_MANIFEST_BYTES,
+  assertManifestSize,
+  publishManifest,
+  readManifestFile,
+  resolveManifestInput,
+  resolveManifestOutput,
+} from "../src/output.js";
+import { resolveRoot, scanRoot } from "../src/scan.js";
+import {
+  assertCliError,
+  runCli,
+  sha256,
+  temporaryDirectory,
+} from "./helpers.js";
+
+async function assertPathRosterRejects(action, code, message) {
+  await assert.rejects(action, (error) => {
+    assert.equal(error instanceof PathRosterError, true);
+    assert.equal(error.code, code);
+    assert.equal(error.message, message);
+    return true;
+  });
+}
+
+async function makeRoot(t) {
+  const workspace = await temporaryDirectory(t);
+  const root = join(workspace, "root");
+  await fs.mkdir(root);
+  return { workspace, root };
+}
+
+async function makeLink(t, target, link, type) {
+  try {
+    await fs.symlink(target, link, type);
+    return true;
+  } catch (error) {
+    if (error?.code === "EPERM" || error?.code === "EACCES" || error?.code === "ENOSYS") {
+      t.skip(`link creation is unavailable: ${error.code}`);
+      return false;
+    }
+    throw error;
+  }
+}
+
+test("existing output is never overwritten and leaves no temporary file", async (t) => {
+  const { workspace, root } = await makeRoot(t);
+  const output = join(workspace, "manifest.json");
+  await fs.writeFile(join(root, "file.txt"), "content", "utf8");
+  await fs.writeFile(output, "sentinel", "utf8");
+
+  await assertPathRosterRejects(
+    createManifest(root, output),
+    "OUTPUT_EXISTS",
+    `output already exists: ${JSON.stringify(resolve(output))}`,
+  );
+  assert.equal(await fs.readFile(output, "utf8"), "sentinel");
+  await assertPathRosterRejects(
+    publishManifest(output, "replacement"),
+    "OUTPUT_EXISTS",
+    `output already exists: ${JSON.stringify(output)}`,
+  );
+  assert.equal(await fs.readFile(output, "utf8"), "sentinel");
+  assert.deepEqual(
+    (await fs.readdir(workspace)).filter((name) => name.startsWith(".pathroster-")),
+    [],
+  );
+});
+
+test("creation and verification reject manifests inside the root", async (t) => {
+  const { workspace, root } = await makeRoot(t);
+  const inside = join(root, "manifest.json");
+  await fs.writeFile(join(root, "file.txt"), "content", "utf8");
+
+  await assertPathRosterRejects(
+    createManifest(root, inside),
+    "MANIFEST_INSIDE_ROOT",
+    "manifest must be outside the root",
+  );
+  await assert.rejects(fs.stat(inside), { code: "ENOENT" });
+
+  const external = join(workspace, "external.json");
+  await createManifest(root, external);
+  await fs.copyFile(external, inside);
+  await assertPathRosterRejects(
+    verifyManifest(root, inside),
+    "MANIFEST_INSIDE_ROOT",
+    "manifest must be outside the root",
+  );
+});
+
+test("resolved output parents cannot redirect a manifest into the root", async (t) => {
+  const { workspace, root } = await makeRoot(t);
+  const link = join(workspace, "root-link");
+  if (!await makeLink(t, root, link, process.platform === "win32" ? "junction" : "dir")) {
+    return;
+  }
+  const canonicalRoot = await fs.realpath(root);
+  await assertPathRosterRejects(
+    resolveManifestOutput(canonicalRoot, join(link, "manifest.json")),
+    "MANIFEST_INSIDE_ROOT",
+    "manifest must be outside the root",
+  );
+});
+
+test("manifest input and output paths must have the required node types", async (t) => {
+  const { workspace, root } = await makeRoot(t);
+  const canonicalRoot = await fs.realpath(root);
+  const missing = join(workspace, "missing.json");
+  await assertPathRosterRejects(
+    resolveManifestInput(canonicalRoot, missing),
+    "MISSING_MANIFEST",
+    `manifest does not exist: ${JSON.stringify(resolve(missing))}`,
+  );
+  await assertPathRosterRejects(
+    readManifestFile(missing),
+    "INVALID_MANIFEST_FILE",
+    `manifest must be a regular file and not a symbolic link: ${JSON.stringify(missing)}`,
+  );
+
+  const directory = join(workspace, "directory");
+  await fs.mkdir(directory);
+  await assertPathRosterRejects(
+    resolveManifestInput(canonicalRoot, directory),
+    "INVALID_MANIFEST_FILE",
+    `manifest must be a regular file and not a symbolic link: ${JSON.stringify(resolve(directory))}`,
+  );
+
+  const parentFile = join(workspace, "not-a-directory");
+  await fs.writeFile(parentFile, "file", "utf8");
+  const manifestBelowFile = join(parentFile, "manifest.json");
+  await assertPathRosterRejects(
+    resolveManifestInput(canonicalRoot, manifestBelowFile),
+    "MISSING_MANIFEST",
+    `manifest does not exist: ${JSON.stringify(resolve(manifestBelowFile))}`,
+  );
+  await assertPathRosterRejects(
+    resolveManifestOutput(canonicalRoot, join(parentFile, "manifest.json")),
+    "INVALID_OUTPUT_DIRECTORY",
+    `output directory is not a directory: ${JSON.stringify(parentFile)}`,
+  );
+});
+
+test("manifest links are rejected rather than followed", async (t) => {
+  const { workspace, root } = await makeRoot(t);
+  const target = join(workspace, "target.json");
+  const link = join(workspace, "link.json");
+  await fs.writeFile(target, '{"schemaVersion":1,"hashAlgorithm":"sha256","files":[]}\n');
+  if (!await makeLink(t, target, link, "file")) {
+    return;
+  }
+  const canonicalRoot = await fs.realpath(root);
+  await assertPathRosterRejects(
+    resolveManifestInput(canonicalRoot, link),
+    "INVALID_MANIFEST_FILE",
+    `manifest must be a regular file and not a symbolic link: ${JSON.stringify(resolve(link))}`,
+  );
+});
+
+test("tree links and special nodes are rejected", async (t) => {
+  const { workspace, root } = await makeRoot(t);
+  const target = join(workspace, "target.txt");
+  const link = join(root, "link.txt");
+  await fs.writeFile(target, "target", "utf8");
+  if (await makeLink(t, target, link, "file")) {
+    await assertPathRosterRejects(
+      scanRoot(root),
+      "UNSUPPORTED_NODE",
+      'symbolic links are not supported at "link.txt"',
+    );
+    await fs.unlink(link);
+  } else {
+    return;
+  }
+
+  if (process.platform === "win32") {
+    return;
+  }
+  const fifo = join(root, "pipe");
+  const madeFifo = spawnSync("mkfifo", [fifo], { encoding: "utf8" });
+  if (madeFifo.error?.code === "ENOENT") {
+    t.diagnostic("mkfifo is unavailable; special-node assertion skipped");
+    return;
+  }
+  assert.equal(madeFifo.status, 0, madeFifo.stderr);
+  await assertPathRosterRejects(
+    scanRoot(root),
+    "UNSUPPORTED_NODE",
+    'special filesystem nodes are not supported at "pipe"',
+  );
+});
+
+test("directory links in the tree are rejected", async (t) => {
+  const { workspace, root } = await makeRoot(t);
+  const target = join(workspace, "target-directory");
+  const link = join(root, "directory-link");
+  await fs.mkdir(target);
+  if (!await makeLink(
+    t,
+    target,
+    link,
+    process.platform === "win32" ? "junction" : "dir",
+  )) {
+    return;
+  }
+  await assertPathRosterRejects(
+    scanRoot(root),
+    "UNSUPPORTED_NODE",
+    'symbolic links are not supported at "directory-link"',
+  );
+});
+
+test("root must be an actual directory rather than a file or link", async (t) => {
+  const workspace = await temporaryDirectory(t);
+  const missing = join(workspace, "missing");
+  await assertPathRosterRejects(
+    resolveRoot(missing),
+    "IO_ERROR",
+    `unable to inspect root ${JSON.stringify(resolve(missing))}`,
+  );
+
+  const file = join(workspace, "file");
+  await fs.writeFile(file, "x", "utf8");
+  await assertPathRosterRejects(
+    resolveRoot(file),
+    "INVALID_ROOT",
+    `root must be a directory and not a symbolic link: ${JSON.stringify(resolve(file))}`,
+  );
+
+  const directory = join(workspace, "directory");
+  const link = join(workspace, "directory-link");
+  await fs.mkdir(directory);
+  if (!await makeLink(t, directory, link, process.platform === "win32" ? "junction" : "dir")) {
+    return;
+  }
+  await assertPathRosterRejects(
+    resolveRoot(link),
+    "INVALID_ROOT",
+    `root must be a directory and not a symbolic link: ${JSON.stringify(resolve(link))}`,
+  );
+});
+
+test("non-UTF-8 filesystem names fail on byte-name platforms", async (t) => {
+  if (process.platform === "win32") {
+    t.skip("Windows paths do not expose arbitrary byte names");
+    return;
+  }
+  const { root } = await makeRoot(t);
+  const invalidPath = Buffer.concat([
+    Buffer.from(root),
+    Buffer.from("/"),
+    Buffer.from([0xff]),
+  ]);
+  await fs.writeFile(invalidPath, "x");
+  await assertPathRosterRejects(
+    scanRoot(root),
+    "INVALID_UTF8_NAME",
+    'filesystem name below "." is not valid UTF-8',
+  );
+});
+
+test("large files are hashed through a fixed-size streaming buffer", async (t) => {
+  const { root } = await makeRoot(t);
+  const content = Buffer.alloc(2 * 1024 * 1024, 0x5a);
+  await fs.writeFile(join(root, "large.bin"), content);
+
+  const originalAllocUnsafe = Buffer.allocUnsafe;
+  const allocations = [];
+  Buffer.allocUnsafe = function trackedAllocUnsafe(size) {
+    allocations.push(size);
+    return originalAllocUnsafe(size);
+  };
+  let result;
+  try {
+    result = await scanRoot(root);
+  } finally {
+    Buffer.allocUnsafe = originalAllocUnsafe;
+  }
+
+  assert.deepEqual(result.files, [{
+    path: "large.bin",
+    size: content.length,
+    sha256: sha256(content),
+  }]);
+  assert.equal(allocations.includes(64 * 1024), true);
+  assert.equal(allocations.every((size) => size <= 64 * 1024), true);
+});
+
+test("a file mutation observed during hashing fails the scan", async (t) => {
+  const { root } = await makeRoot(t);
+  const file = join(root, "changing.bin");
+  await fs.writeFile(file, Buffer.alloc(128 * 1024, 0x31));
+
+  const originalOpen = fs.open;
+  let changed = false;
+  fs.open = async function openAndMutate(target, ...args) {
+    const handle = await originalOpen.call(this, target, ...args);
+    if (target === file) {
+      const originalRead = handle.read.bind(handle);
+      handle.read = async (...readArgs) => {
+        const result = await originalRead(...readArgs);
+        if (!changed && result.bytesRead > 0) {
+          changed = true;
+          appendFileSync(file, "x");
+        }
+        return result;
+      };
+    }
+    return handle;
+  };
+  try {
+    await assertPathRosterRejects(
+      scanRoot(root),
+      "SCAN_CHANGED",
+      'tree changed while scanning "changing.bin"',
+    );
+  } finally {
+    fs.open = originalOpen;
+  }
+  assert.equal(changed, true);
+});
+
+test("manifest input enforces strict UTF-8 and the exact byte limit", async (t) => {
+  const { workspace } = await makeRoot(t);
+  const manifest = join(workspace, "manifest.json");
+  await fs.writeFile(manifest, Buffer.from([0xff]));
+  await assertPathRosterRejects(
+    readManifestFile(manifest),
+    "INVALID_MANIFEST_UTF8",
+    "manifest is not valid UTF-8",
+  );
+
+  await fs.writeFile(manifest, Buffer.alloc(MAX_MANIFEST_BYTES, 0x20));
+  const source = await readManifestFile(manifest);
+  assert.equal(Buffer.byteLength(source, "utf8"), MAX_MANIFEST_BYTES);
+  assert.throws(
+    () => parseManifest(source),
+    (error) => error.code === "INVALID_MANIFEST_JSON"
+      && error.message === `manifest is not valid JSON at offset ${MAX_MANIFEST_BYTES}`,
+  );
+
+  await fs.appendFile(manifest, " ");
+  await assertPathRosterRejects(
+    readManifestFile(manifest),
+    "MANIFEST_TOO_LARGE",
+    `manifest exceeds ${MAX_MANIFEST_BYTES} bytes`,
+  );
+});
+
+test("generated manifest size is checked before any file is created", async (t) => {
+  const workspace = await temporaryDirectory(t);
+  const allowed = "a".repeat(MAX_MANIFEST_BYTES);
+  const tooLarge = `${allowed}a`;
+  assert.doesNotThrow(() => assertManifestSize(allowed));
+  assert.throws(
+    () => assertManifestSize(tooLarge),
+    (error) => error.code === "MANIFEST_TOO_LARGE"
+      && error.message === `manifest exceeds ${MAX_MANIFEST_BYTES} bytes`,
+  );
+
+  const output = join(workspace, "manifest.json");
+  await assertPathRosterRejects(
+    publishManifest(output, tooLarge),
+    "MANIFEST_TOO_LARGE",
+    `manifest exceeds ${MAX_MANIFEST_BYTES} bytes`,
+  );
+  assert.deepEqual(await fs.readdir(workspace), []);
+});
+
+test("manifest changes during a bounded read are rejected", async (t) => {
+  const { workspace } = await makeRoot(t);
+  const manifest = join(workspace, "manifest.json");
+  await fs.writeFile(manifest, Buffer.alloc(128 * 1024, 0x20));
+
+  const originalOpen = fs.open;
+  let changed = false;
+  fs.open = async function openAndMutate(target, ...args) {
+    const handle = await originalOpen.call(this, target, ...args);
+    if (target === manifest) {
+      const originalRead = handle.read.bind(handle);
+      handle.read = async (...readArgs) => {
+        const result = await originalRead(...readArgs);
+        if (!changed && result.bytesRead > 0) {
+          changed = true;
+          appendFileSync(manifest, "x");
+        }
+        return result;
+      };
+    }
+    return handle;
+  };
+  try {
+    await assertPathRosterRejects(
+      readManifestFile(manifest),
+      "MANIFEST_CHANGED",
+      "manifest changed while being read",
+    );
+  } finally {
+    fs.open = originalOpen;
+  }
+  assert.equal(changed, true);
+});
+
+test("CLI rejects duplicate members, dangerous paths, and oversized manifests", async (t) => {
+  const { workspace, root } = await makeRoot(t);
+  const manifest = join(workspace, "manifest.json");
+  const emptyHash = sha256("");
+
+  await fs.writeFile(
+    manifest,
+    '{"schemaVersion":1,"schemaVersion":1,"hashAlgorithm":"sha256","files":[]}',
+    "utf8",
+  );
+  assertCliError(
+    await runCli(["verify", root, "--manifest", manifest]),
+    'manifest contains duplicate object member "schemaVersion"',
+  );
+
+  await fs.writeFile(
+    manifest,
+    `{"schemaVersion":1,"hashAlgorithm":"sha256","files":[{"path":"../escape","size":0,"sha256":"${emptyHash}"}]}`,
+    "utf8",
+  );
+  assertCliError(
+    await runCli(["verify", root, "--manifest", manifest]),
+    "manifest path must not contain empty, dot, or dot-dot segments",
+  );
+
+  await fs.writeFile(manifest, Buffer.alloc(MAX_MANIFEST_BYTES + 1, 0x20));
+  assertCliError(
+    await runCli(["verify", root, "--manifest", manifest]),
+    `manifest exceeds ${MAX_MANIFEST_BYTES} bytes`,
+  );
+});
