@@ -131,12 +131,12 @@ export async function readManifestFile(target) {
       throw new PathRosterError("MANIFEST_CHANGED", "manifest changed while being opened");
     }
 
-    const chunks = [];
+    const expectedSize = Number(openedStats.size);
+    const buffer = Buffer.allocUnsafe(Math.min(MAX_MANIFEST_BYTES + 1, expectedSize + 1));
     let total = 0;
-    while (true) {
-      const capacity = Math.min(READ_BUFFER_BYTES, MAX_MANIFEST_BYTES - total + 1);
-      const buffer = Buffer.allocUnsafe(capacity);
-      const { bytesRead } = await handle.read(buffer, 0, capacity, total);
+    while (total < buffer.length) {
+      const capacity = Math.min(READ_BUFFER_BYTES, buffer.length - total);
+      const { bytesRead } = await handle.read(buffer, total, capacity, total);
       if (bytesRead === 0) {
         break;
       }
@@ -147,7 +147,6 @@ export async function readManifestFile(target) {
           `manifest exceeds ${MAX_MANIFEST_BYTES} bytes`,
         );
       }
-      chunks.push(buffer.subarray(0, bytesRead));
     }
 
     const finalHandleStats = await handle.stat({ bigint: true });
@@ -168,7 +167,7 @@ export async function readManifestFile(target) {
       throw ioFailure("unable to close manifest", target, cause);
     }
 
-    bytes = Buffer.concat(chunks, total);
+    bytes = buffer.subarray(0, total);
   } catch (cause) {
     if (cause instanceof PathRosterError) {
       throw cause;

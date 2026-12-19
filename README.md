@@ -87,7 +87,7 @@ Paths in the three verification arrays use the same UTF-8 byte ordering as manif
 
 PathRoster compares the raw bytes of ordinary files with a trusted external manifest. That comparison does not establish authorship, provenance, code safety, or the absence of malicious content. If one party can alter both the tree and its manifest, the altered pair can still verify successfully. Pin and distribute the trusted manifest through an independent channel outside the root.
 
-The scan-time rechecks reduce accidental race ambiguity; they do not turn PathRoster into a sandbox for a malicious concurrent filesystem or make a successful scan an atomic tree snapshot. A result reflects entries when they were read and rechecked. Manifests and diagnostics can reveal paths, sizes, and content hashes. See [SECURITY.md](SECURITY.md) for the complete boundary and reporting guidance.
+The scan-time rechecks reduce accidental race ambiguity; they do not turn PathRoster into a sandbox for a malicious concurrent filesystem or make a successful scan an atomic tree snapshot. A result reflects entries when they were read and rechecked. Manifest input uses one bounded preallocated buffer and rejects identity, size, or timestamp changes observed during the read. Manifests and diagnostics can reveal paths, sizes, and content hashes. See [SECURITY.md](SECURITY.md) for the complete boundary and reporting guidance.
 
 ## Deliberately narrower than related tools
 

@@ -535,6 +535,35 @@ test("manifest changes during a bounded read are rejected", async (t) => {
   assert.equal(changed, true);
 });
 
+test("manifest reading reuses one buffer with bounded read requests", async (t) => {
+  const { workspace } = await makeRoot(t);
+  const manifest = join(workspace, "manifest.json");
+  await fs.writeFile(manifest, Buffer.alloc(200_000, 0x20));
+
+  const originalOpen = fs.open;
+  const readBuffers = new Set();
+  let largestRequest = 0;
+  fs.open = async function openAndInspect(target, ...args) {
+    const handle = await originalOpen.call(this, target, ...args);
+    if (target === manifest) {
+      const originalRead = handle.read.bind(handle);
+      handle.read = async (...readArgs) => {
+        readBuffers.add(readArgs[0]);
+        largestRequest = Math.max(largestRequest, readArgs[2]);
+        return originalRead(...readArgs);
+      };
+    }
+    return handle;
+  };
+  try {
+    assert.equal((await readManifestFile(manifest)).length, 200_000);
+  } finally {
+    fs.open = originalOpen;
+  }
+  assert.equal(readBuffers.size, 1);
+  assert.equal(largestRequest, 64 * 1024);
+});
+
 test("CLI rejects duplicate members, dangerous paths, and oversized manifests", async (t) => {
   const { workspace, root } = await makeRoot(t);
   const manifest = join(workspace, "manifest.json");
