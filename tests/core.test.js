@@ -49,6 +49,18 @@ test("comparison classifies and byte-sorts all three result groups", () => {
   });
 });
 
+test("comparison accepts large frozen inventories without mutating either side", () => {
+  const files = Array.from({ length: 10000 }, (_, i) =>
+    Object.freeze({ path: "file-" + i, size: i, sha256: "a" }));
+  const expected = Object.freeze(files.slice(0, -1));
+  const actual = Object.freeze(files.slice(1).reverse());
+  assert.deepEqual(compareFiles(expected, actual), {
+    missing: ["file-0"],
+    unexpected: ["file-9999"],
+    modified: [],
+  });
+});
+
 test("creation is deterministic, preserves names, and excludes only root .git", async (t) => {
   const workspace = await temporaryDirectory(t);
   const root = join(workspace, "tree");

@@ -6,6 +6,7 @@ import { PathRosterError, ioFailure, quoted } from "./errors.js";
 import { compareManifestPaths, isInside, validateManifestPath } from "./paths.js";
 
 const HASH_BUFFER_SIZE = 64 * 1024;
+export const HASH_CONCURRENCY = 4;
 const DOT_GIT = Buffer.from(".git", "utf8");
 
 function strictName(nameBuffer, relativeDirectory) {
@@ -189,6 +190,21 @@ async function hashFile(nativePath, relativePath, firstStats, root) {
   }
 }
 
+async function hashFileBatch(batch, root, files) {
+  if (batch.length === 0) return;
+  const work = batch.splice(0, batch.length);
+  const results = await Promise.allSettled(work.map((entry) => hashFile(
+    entry.nativePath,
+    entry.relativePath,
+    entry.stats,
+    root,
+  )));
+  for (const result of results) {
+    if (result.status === "rejected") throw result.reason;
+    files.push(result.value);
+  }
+}
+
 async function visitDirectory(nativePath, segments, root, files) {
   const relativeDirectory = segments.join("/");
   const firstStats = await lstatForScan(nativePath, relativeDirectory);
@@ -200,6 +216,7 @@ async function visitDirectory(nativePath, segments, root, files) {
   }
   await realpathForScan(nativePath, relativeDirectory, root);
   const firstEntries = await readDirectory(nativePath, relativeDirectory);
+  const fileBatch = [];
 
   for (const entry of firstEntries) {
     if (segments.length === 0 && entry.name.equals(DOT_GIT)) {
@@ -213,24 +230,31 @@ async function visitDirectory(nativePath, segments, root, files) {
     const childStats = await lstatForScan(childPath, relativePath);
 
     if (childStats.isSymbolicLink()) {
+      await hashFileBatch(fileBatch, root, files);
       throw new PathRosterError(
         "UNSUPPORTED_NODE",
         `symbolic links are not supported at ${quoted(relativePath)}`,
       );
     }
     if (childStats.isDirectory()) {
+      await hashFileBatch(fileBatch, root, files);
       await visitDirectory(childPath, childSegments, root, files);
       continue;
     }
     if (childStats.isFile()) {
-      files.push(await hashFile(childPath, relativePath, childStats, root));
+      fileBatch.push({ nativePath: childPath, relativePath, stats: childStats });
+      if (fileBatch.length === HASH_CONCURRENCY) {
+        await hashFileBatch(fileBatch, root, files);
+      }
       continue;
     }
+    await hashFileBatch(fileBatch, root, files);
     throw new PathRosterError(
       "UNSUPPORTED_NODE",
       `special filesystem nodes are not supported at ${quoted(relativePath)}`,
     );
   }
+  await hashFileBatch(fileBatch, root, files);
 
   const finalEntries = await readDirectory(nativePath, relativeDirectory);
   const finalStats = await lstatForScan(nativePath, relativeDirectory);
@@ -276,10 +300,13 @@ export async function resolveRoot(rootInput) {
   return realRoot;
 }
 
-export async function scanRoot(rootInput) {
-  const root = await resolveRoot(rootInput);
+export async function scanResolvedRoot(root) {
   const files = [];
   await visitDirectory(root, [], root, files);
   files.sort((left, right) => compareManifestPaths(left.path, right.path));
   return { root, files };
+}
+
+export async function scanRoot(rootInput) {
+  return scanResolvedRoot(await resolveRoot(rootInput));
 }

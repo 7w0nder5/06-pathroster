@@ -14,7 +14,7 @@ import {
   resolveManifestInput,
   resolveManifestOutput,
 } from "../src/output.js";
-import { resolveRoot, scanRoot } from "../src/scan.js";
+import { HASH_CONCURRENCY, resolveRoot, scanRoot } from "../src/scan.js";
 import {
   assertCliError,
   runCli,
@@ -73,6 +73,23 @@ test("existing output is never overwritten and leaves no temporary file", async 
     (await fs.readdir(workspace)).filter((name) => name.startsWith(".pathroster-")),
     [],
   );
+});
+
+test("manifest path failures happen before directory traversal", async (t) => {
+  const { workspace, root } = await makeRoot(t);
+  const output = join(workspace, "existing.json");
+  await fs.writeFile(join(root, "file.txt"), "content", "utf8");
+  await fs.writeFile(output, "sentinel", "utf8");
+
+  const originalReaddir = fs.readdir.bind(fs);
+  let traversalCount = 0;
+  t.mock.method(fs, "readdir", async (...args) => {
+    traversalCount += 1;
+    return originalReaddir(...args);
+  });
+
+  await assert.rejects(createManifest(root, output), { code: "OUTPUT_EXISTS" });
+  assert.equal(traversalCount, 0);
 });
 
 test("creation and verification reject manifests inside the root", async (t) => {
@@ -300,6 +317,106 @@ test("large files are hashed through a fixed-size streaming buffer", async (t) =
   }]);
   assert.equal(allocations.includes(64 * 1024), true);
   assert.equal(allocations.every((size) => size <= 64 * 1024), true);
+});
+
+test("ordinary files are hashed with a fixed concurrency limit", async (t) => {
+  const workspace = await temporaryDirectory(t);
+  const root = join(workspace, "root");
+  await fs.mkdir(root);
+  await Promise.all(Array.from({ length: HASH_CONCURRENCY * 2 }, (_, index) =>
+    fs.writeFile(join(root, `file-${index}.txt`), `content-${index}`, "utf8")));
+
+  const originalOpen = fs.open.bind(fs);
+  let activeReads = 0;
+  let highestActiveReads = 0;
+  t.mock.method(fs, "open", async (...args) => {
+    const handle = await originalOpen(...args);
+    if (!String(args[0]).includes("file-")) return handle;
+    const originalRead = handle.read.bind(handle);
+    return new Proxy(handle, {
+      get(target, property) {
+        if (property === "read") {
+          return async (...readArgs) => {
+            activeReads += 1;
+            highestActiveReads = Math.max(highestActiveReads, activeReads);
+            await new Promise((resolveRead) => setImmediate(resolveRead));
+            try {
+              return await originalRead(...readArgs);
+            } finally {
+              activeReads -= 1;
+            }
+          };
+        }
+        const value = Reflect.get(target, property, target);
+        return typeof value === "function" ? value.bind(target) : value;
+      },
+    });
+  });
+
+  const result = await scanRoot(root);
+  assert.equal(result.files.length, HASH_CONCURRENCY * 2);
+  assert.equal(highestActiveReads, HASH_CONCURRENCY);
+});
+
+test("a failed hash batch drains active files and does not start the next batch", async (t) => {
+  const workspace = await temporaryDirectory(t);
+  const root = join(workspace, "root");
+  await fs.mkdir(root);
+  await Promise.all(Array.from({ length: HASH_CONCURRENCY + 1 }, (_, index) =>
+    fs.writeFile(join(root, `file-${index}.txt`), `content-${index}`, "utf8")));
+
+  const originalOpen = fs.open.bind(fs);
+  let releaseInFlight;
+  let markInFlightStarted;
+  const inFlightGate = new Promise((resolveGate) => { releaseInFlight = resolveGate; });
+  const inFlightStarted = new Promise((resolveStarted) => { markInFlightStarted = resolveStarted; });
+  const openedFiles = [];
+  let inFlightFinished = false;
+  t.mock.method(fs, "open", async (...args) => {
+    const handle = await originalOpen(...args);
+    const filename = String(args[0]);
+    if (!filename.includes("file-")) return handle;
+    openedFiles.push(filename);
+    const originalRead = handle.read.bind(handle);
+    return new Proxy(handle, {
+      get(target, property) {
+        if (property === "read") {
+          return async (...readArgs) => {
+            if (filename.endsWith("file-0.txt")) {
+              await inFlightStarted;
+              const error = new Error("forced read failure");
+              error.code = "EIO";
+              throw error;
+            }
+            if (filename.endsWith("file-1.txt")) {
+              markInFlightStarted();
+              await inFlightGate;
+              inFlightFinished = true;
+            }
+            return originalRead(...readArgs);
+          };
+        }
+        const value = Reflect.get(target, property, target);
+        return typeof value === "function" ? value.bind(target) : value;
+      },
+    });
+  });
+
+  let settled = false;
+  const scan = scanRoot(root);
+  scan.then(
+    () => { settled = true; },
+    () => { settled = true; },
+  );
+  await inFlightStarted;
+  await new Promise((resolveTurn) => setImmediate(resolveTurn));
+  assert.equal(settled, false);
+  assert.equal(openedFiles.some((file) => file.endsWith("file-4.txt")), false);
+
+  releaseInFlight();
+  await assert.rejects(scan, (error) => error.code === "IO_ERROR");
+  assert.equal(inFlightFinished, true);
+  assert.equal(openedFiles.some((file) => file.endsWith("file-4.txt")), false);
 });
 
 test("a file mutation observed during hashing fails the scan", async (t) => {

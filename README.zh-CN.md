@@ -1,37 +1,19 @@
-# PathRoster
+# PathRoster · 检查交付目录有没有漏文件、混入新文件或改动内容
 
-PathRoster 为仓库目录树中的普通文件创建并核验确定性的 SHA-256 清单。它只使用一种固定清单格式，以流式方式计算文件内容哈希，拒绝扫描目录树中观察到的链接，也不会主动遍历链接。
+发送发布目录前，先记下每个普通文件的相对路径、字节数和 SHA-256 摘要。接收方拿到目录后，用同一份清单核对。清单不记录权限和时间戳，也不含签名，请通过可信渠道传递。
 
-PathRoster 是一个需要 Node.js 20 或更高版本、零运行时依赖的命令行工具。它不发起网络请求。清单必须放在其所描述的根目录之外。
+[English](README.md)
 
-## 快速开始
+## 用仓库自带的源码试一次
 
-```sh
-git clone https://github.com/7w0nder5/06-pathroster.git
-cd 06-pathroster
-npm ci --ignore-scripts
-npm test
-```
-
-在目录树旁边而不是内部创建清单：
+准备 Node.js 20 或更高版本，在项目根目录运行下面两条命令。第一条把清单写到被扫描的 `src` 目录外，第二条用它核对源码。
 
 ```sh
-node ./src/cli.js create ./project --output ./project.pathroster.json
+node ./src/cli.js create ./src --output ./src.pathroster.json
+node ./src/cli.js verify ./src --manifest ./src.pathroster.json
 ```
 
-创建成功后，标准输出为一行 JSON：
-
-```json
-{"fileCount":12}
-```
-
-使用这个外置清单核验同一目录树：
-
-```sh
-node ./src/cli.js verify ./project --manifest ./project.pathroster.json
-```
-
-核验结果始终按以下顺序输出三个结果组：
+未改动源码时，第二条命令会输出下面的结果。再次创建清单请换一个输出文件名，已有文件不会被覆盖。
 
 ```json
 {"missing":[],"unexpected":[],"modified":[]}
@@ -82,7 +64,7 @@ pathroster --version
 - 观察到的符号链接、目录链接和特殊节点会被拒绝而不会被记录；扫描器不会主动遍历这些节点。
 - 根目录中名称严格为 `.git` 的直接子项是唯一固定排除项。忽略文件、匹配模式或命令行参数都不能改变扫描范围。
 - 每个文件系统名称段都必须能够无损地完成 UTF-8 往返；名称会被保留，不做 Unicode 归一化。
-- SHA-256 从文件流计算。PathRoster 会在扫描期间复核节点类型、大小和修改状态；发现变化即失败。
+- SHA-256 从文件流计算，同一目录最多同时计算四个普通文件。PathRoster 会等待当前批次全部文件结束、保持路径顺序，并在扫描期间复核节点类型、大小和修改状态；发现变化即失败。
 - `create` 和 `verify` 使用的清单都必须位于扫描根目录之外。
 - 输入清单必须是普通文件，不能是符号链接。创建操作绝不覆盖已有输出：它先同步同目录下的私有临时文件，再用硬链接发布；如果该发布机制不可用，操作直接失败，不采用替换式降级方案。
 - 目标硬链接一旦存在即完成发布。首次清理临时链接失败后，PathRoster 会再尝试一次；两次均失败时，`create` 仍报告成功，并留下包含完整清单的隐藏 `.pathroster-*.tmp` 链接。进程或机器故障也可能留下临时文件；除非正式目标已经发布，否则该文件可能不完整。

@@ -1,39 +1,19 @@
-# PathRoster
+# PathRoster · Check a directory after a transfer
 
-PathRoster creates and verifies deterministic SHA-256 manifests for ordinary files in a repository tree. It has one fixed manifest format, hashes file contents as streams, rejects links it observes in the scanned tree, and does not intentionally traverse them.
+Before sending a release folder, record the relative path, byte count and SHA-256 digest of each regular file. The recipient can then see which files went missing, appeared unexpectedly or changed in transit. Distribute the manifest through a trusted channel. It contains no signatures, permissions or timestamps.
 
-PathRoster is a zero-runtime-dependency command-line tool for Node.js 20 or newer. It performs no network requests. A manifest must stay outside the root it describes.
+[简体中文](README.zh-CN.md)
 
-Chinese documentation: [README.zh-CN.md](README.zh-CN.md)
+## Try it on this repository
 
-## Quick start
-
-```sh
-git clone https://github.com/7w0nder5/06-pathroster.git
-cd 06-pathroster
-npm ci --ignore-scripts
-npm test
-```
-
-Create a manifest next to, not inside, the tree:
+With Node.js 20 or newer, run these commands from the repository root. The first writes a new manifest outside the scanned directory. The second checks the same files.
 
 ```sh
-node ./src/cli.js create ./project --output ./project.pathroster.json
+node ./src/cli.js create ./src --output ./src.pathroster.json
+node ./src/cli.js verify ./src --manifest ./src.pathroster.json
 ```
 
-Successful creation writes one JSON line to standard output:
-
-```json
-{"fileCount":12}
-```
-
-Verify the same tree against that external manifest:
-
-```sh
-node ./src/cli.js verify ./project --manifest ./project.pathroster.json
-```
-
-Verification always reports the three result groups in this order:
+An unchanged tree gives the following verification result. Choose a fresh output path if you repeat the creation step.
 
 ```json
 {"missing":[],"unexpected":[],"modified":[]}
@@ -84,7 +64,7 @@ The common size ceiling is `16,777,216` bytes (16 MiB), not a character count. `
 - Observed symbolic links, directory links, and special nodes are rejected rather than recorded; the scanner does not intentionally traverse them.
 - The direct child of the root named exactly `.git` is the only fixed exclusion. No ignore file, pattern, or command-line exclusion changes the scan.
 - Every filesystem name segment must round-trip through UTF-8 without loss. Names are preserved without Unicode normalization.
-- SHA-256 is computed from a file stream. PathRoster rechecks node type, size, and modification state during a scan and fails if it observes a change.
+- SHA-256 is computed from file streams, with at most four ordinary files in one directory hashed at the same time. PathRoster waits for every file in the active batch, preserves path order, rechecks node type, size, and modification state, and fails if it observes a change.
 - The manifest must be outside the scanned root for both `create` and `verify`.
 - An input manifest must be an ordinary file, not a symbolic link. Creation never overwrites an existing output: it synchronizes a private same-directory temporary file and publishes it with a hard link. If that publication mechanism is unavailable, creation fails without a replacement fallback.
 - Once the target hard link exists, publication is complete. If the first temporary-link cleanup attempt fails, PathRoster retries it once; if both attempts fail, `create` still reports success and leaves a hidden `.pathroster-*.tmp` link containing the complete manifest. A process or machine failure can also leave a temporary file; unless the target was published, that file may be incomplete.
