@@ -140,13 +140,18 @@ async function hashFile(nativePath, relativePath, firstStats, root) {
     }
 
     const hash = createHash("sha256");
-    const buffer = Buffer.allocUnsafe(HASH_BUFFER_SIZE);
+    const expectedSize = Number(openedStats.size);
+    const buffer = Buffer.allocUnsafe(Math.min(HASH_BUFFER_SIZE, expectedSize + 1));
     let position = 0;
     while (true) {
-      const { bytesRead } = await handle.read(buffer, 0, buffer.length, position);
+      // Probe at most one byte past the snapshot, even for a growing log.
+      const capacity = Math.min(buffer.length, expectedSize - position + 1);
+      const { bytesRead } = await handle.read(buffer, 0, capacity, position);
       if (bytesRead === 0) {
+        if (position !== expectedSize) throw changed(relativePath);
         break;
       }
+      if (bytesRead > expectedSize - position) throw changed(relativePath);
       hash.update(buffer.subarray(0, bytesRead));
       position += bytesRead;
     }
@@ -164,7 +169,7 @@ async function hashFile(nativePath, relativePath, firstStats, root) {
 
     const result = {
       path: relativePath,
-      size: Number(openedStats.size),
+      size: expectedSize,
       sha256: hash.digest("hex"),
     };
     try {

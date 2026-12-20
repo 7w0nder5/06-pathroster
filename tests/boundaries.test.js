@@ -320,6 +320,41 @@ test("large files are hashed through a fixed-size streaming buffer", async (t) =
   assert.equal(allocations.every((size) => size <= 64 * 1024), true);
 });
 
+test("premature EOF cannot produce a manifest with a truncated digest", async (t) => {
+  const { root } = await makeRoot(t);
+  await fs.writeFile(join(root, "short"), "abcd");
+  const open = fs.open.bind(fs);
+  t.mock.method(fs, "open", async (...args) => {
+    const handle = await open(...args);
+    const read = handle.read.bind(handle);
+    handle.read = (buffer, offset, length, position) => position === 0
+      ? read(buffer, offset, 2, position)
+      : Promise.resolve({ bytesRead: 0, buffer });
+    return handle;
+  });
+  await assert.rejects(scanRoot(root), { code: "SCAN_CHANGED" });
+});
+
+test("a growing file is rejected on the first extra byte", async (t) => {
+  const { root } = await makeRoot(t);
+  const target = join(root, "append.log");
+  await fs.writeFile(target, "abc");
+  const open = fs.open.bind(fs);
+  const requests = [];
+  t.mock.method(fs, "open", async (...args) => {
+    const handle = await open(...args);
+    const read = handle.read.bind(handle);
+    handle.read = async (buffer, offset, length, position) => {
+      requests.push([buffer.length, length]);
+      if (position === 0) appendFileSync(target, "more data");
+      return read(buffer, offset, length, position);
+    };
+    return handle;
+  });
+  await assert.rejects(scanRoot(root), { code: "SCAN_CHANGED" });
+  assert.deepEqual(requests, [[4, 4]]);
+});
+
 test("ordinary files are hashed with a fixed concurrency limit", async (t) => {
   const workspace = await temporaryDirectory(t);
   const root = join(workspace, "root");
