@@ -6,6 +6,7 @@ import test from "node:test";
 import { createManifest, verifyManifest } from "../src/core.js";
 import { PathRosterError } from "../src/errors.js";
 import { parseManifest } from "../src/manifest.js";
+import { compareManifestPaths } from "../src/paths.js";
 import {
   MAX_MANIFEST_BYTES,
   assertManifestSize,
@@ -356,6 +357,36 @@ test("ordinary files are hashed with a fixed concurrency limit", async (t) => {
   const result = await scanRoot(root);
   assert.equal(result.files.length, HASH_CONCURRENCY * 2);
   assert.equal(highestActiveReads, HASH_CONCURRENCY);
+});
+
+test("large inventories encode each manifest path once for final ordering", async (t) => {
+  const { root } = await makeRoot(t);
+  const fileCount = 64;
+  await Promise.all(Array.from({ length: fileCount }, (_, index) =>
+    fs.writeFile(join(root, `file-${index}.txt`), `${index}`, "utf8")));
+
+  const originalFrom = Buffer.from;
+  let fileNameEncodings = 0;
+  Buffer.from = function trackedFrom(value, ...args) {
+    if (typeof value === "string" && /^file-\d+\.txt$/.test(value)) {
+      fileNameEncodings += 1;
+    }
+    return originalFrom(value, ...args);
+  };
+  let result;
+  try {
+    result = await scanRoot(root);
+  } finally {
+    Buffer.from = originalFrom;
+  }
+
+  assert.equal(result.files.length, fileCount);
+  // Name decoding and manifest-path validation each encode once; ordering adds one.
+  assert.equal(fileNameEncodings, fileCount * 3);
+  assert.deepEqual(
+    result.files.map(({ path }) => path),
+    [...result.files.map(({ path }) => path)].sort(compareManifestPaths),
+  );
 });
 
 test("a failed hash batch drains active files and does not start the next batch", async (t) => {
