@@ -30,6 +30,12 @@ pathroster --help
 pathroster --version
 ```
 
+## 只有内容发生变化时
+
+在临时副本中创建清单，把某个文件中的一个 ASCII 字母换成另一个，文件大小保持不变。复核时它仍会列入 `modified`。让接收方另行取得可信清单。
+
+[目录扫描](src/scan.js) · [清单格式](src/manifest.js) · [边界测试](tests/boundaries.test.js)
+
 ## 清单格式
 
 ```json
@@ -106,3 +112,8 @@ npm pack --dry-run
 ```
 
 本仓库使用 [MIT License](LICENSE)，版本记录见 [CHANGELOG.md](CHANGELOG.md)。
+
+
+---
+
+[全部项目](https://github.com/7w0nder5)　·　[持续集成](https://github.com/7w0nder5/06-pathroster/actions)

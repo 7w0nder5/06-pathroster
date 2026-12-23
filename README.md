@@ -30,6 +30,12 @@ pathroster --help
 pathroster --version
 ```
 
+## Detect a same-size edit
+
+In a scratch copy, replace one ASCII letter with another after recording the manifest. The byte count stays fixed. The digest changes and the path appears in `modified`. Keep the reference manifest outside the scanned tree.
+
+[Scanner](src/scan.js) · [Manifest](src/manifest.js) · [Boundary tests](tests/boundaries.test.js)
+
 ## Manifest format
 
 ```json
@@ -106,3 +112,8 @@ npm pack --dry-run
 ```
 
 The repository is licensed under the [MIT License](LICENSE). Release history is recorded in [CHANGELOG.md](CHANGELOG.md).
+
+
+---
+
+[Project index](https://github.com/7w0nder5)　·　[CI runs](https://github.com/7w0nder5/06-pathroster/actions)
