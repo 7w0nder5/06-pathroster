@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import test from "node:test";
 import {
@@ -61,31 +61,49 @@ test("help, version, and invocation errors honor the stream contract", async () 
   );
 });
 
-test("create and verify return fixed compact JSON with fixed field order", async (t) => {
+test("create and verify report missing, unexpected, and same-size modified files", async (t) => {
   const workspace = await temporaryDirectory(t, "pathroster cli 空格-");
   const root = join(workspace, "tree 目录");
   const output = join(workspace, "tree 清单.json");
   await mkdir(root);
   await writeFile(join(root, "a.txt"), "alpha", "utf8");
+  await writeFile(join(root, "gone.txt"), "remove", "utf8");
 
-  assert.deepEqual(await runCli(["create", root, "--output", output]), {
-    code: 0,
-    stdout: '{"fileCount":1}\n',
-    stderr: "",
-  });
-  assert.deepEqual(await runCli(["verify", root, "--manifest", output]), {
-    code: 0,
-    stdout: '{"missing":[],"unexpected":[],"modified":[]}\n',
-    stderr: "",
-  });
+  const created = spawnSync(
+    process.execPath,
+    [cliPath, "create", root, "--output", output],
+    { encoding: "utf8" },
+  );
+  assert.equal(created.status, 0, created.stderr);
+  assert.equal(created.signal, null);
+  assert.equal(created.stdout, '{"fileCount":2}\n');
+  assert.equal(created.stderr, "");
 
-  await writeFile(join(root, "a.txt"), "changed", "utf8");
+  const unchanged = spawnSync(
+    process.execPath,
+    [cliPath, "verify", root, "--manifest", output],
+    { encoding: "utf8" },
+  );
+  assert.equal(unchanged.status, 0, unchanged.stderr);
+  assert.equal(unchanged.signal, null);
+  assert.equal(unchanged.stdout, '{"missing":[],"unexpected":[],"modified":[]}\n');
+  assert.equal(unchanged.stderr, "");
+
+  await rm(join(root, "gone.txt"));
+  await writeFile(join(root, "a.txt"), "bravo", "utf8");
   await writeFile(join(root, "new.txt"), "new", "utf8");
-  assert.deepEqual(await runCli(["verify", root, "--manifest", output]), {
-    code: 1,
-    stdout: '{"missing":[],"unexpected":["new.txt"],"modified":["a.txt"]}\n',
-    stderr: "",
-  });
+  const changed = spawnSync(
+    process.execPath,
+    [cliPath, "verify", root, "--manifest", output],
+    { encoding: "utf8" },
+  );
+  assert.equal(changed.status, 1, changed.stderr);
+  assert.equal(changed.signal, null);
+  assert.equal(
+    changed.stdout,
+    '{"missing":["gone.txt"],"unexpected":["new.txt"],"modified":["a.txt"]}\n',
+  );
+  assert.equal(changed.stderr, "");
 });
 
 test("unexpected failures still use exit 2 and never leak an exception message", async () => {
