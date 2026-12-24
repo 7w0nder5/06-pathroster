@@ -54,7 +54,7 @@ assert.equal(cli.startsWith("#!/usr/bin/env node\n"), true, "CLI must start with
 const workflow = await fs.readFile(path.join(root, ".github/workflows/test.yml"), "utf8");
 assert.match(workflow, /actions\/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1/);
 assert.match(workflow, /actions\/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1/);
-assert.match(workflow, /os: \[ubuntu-latest, windows-latest, macos-latest\]/);
+assert.match(workflow, /os: \[ubuntu-latest, windows-latest, macos-26-intel\]/);
 assert.match(workflow, /node: \[20, 24\]/);
 
 for (const name of ["README.md", "README.zh-CN.md"]) {
