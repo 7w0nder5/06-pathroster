@@ -18,6 +18,7 @@
   },
   "scripts": {
     "check": "node scripts/check.js",
+    "demo": "node scripts/demo.js",
     "test": "node --test",
     "test:package": "node scripts/package-smoke.js",
     "test:coverage": "node --test --experimental-test-coverage",

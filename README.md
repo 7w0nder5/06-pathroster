@@ -34,6 +34,8 @@ pathroster --version
 
 In a scratch copy, replace one ASCII letter with another after recording the manifest. The byte count stays fixed. The digest changes and the path appears in `modified`. Keep the reference manifest outside the scanned tree.
 
+Run `npm run demo` to execute this failure scenario safely in a temporary directory. It creates and verifies a one-file release, makes a same-size edit, requires verification to exit `1`, and prints the exact `modified` result. The test suite runs the same workflow.
+
 [Scanner](src/scan.js) · [Manifest](src/manifest.js) · [Boundary tests](tests/boundaries.test.js)
 
 ## Manifest format

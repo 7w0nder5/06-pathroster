@@ -34,6 +34,8 @@ pathroster --version
 
 在临时副本中创建清单，把某个文件中的一个 ASCII 字母换成另一个，文件大小保持不变。复核时它仍会列入 `modified`。让接收方另行取得可信清单。
 
+运行 `npm run demo` 可在系统临时目录中安全复现：脚本创建并成功核验一个单文件发布目录，再做等长修改，要求核验以 `1` 退出并输出精确的 `modified` 结果。测试套件也会执行同一流程。
+
 [目录扫描](src/scan.js) · [清单格式](src/manifest.js) · [边界测试](tests/boundaries.test.js)
 
 ## 清单格式
