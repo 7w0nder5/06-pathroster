@@ -49,6 +49,22 @@ test("comparison classifies and byte-sorts all three result groups", () => {
   });
 });
 
+test("one-shot iterators and sets retain every discrepancy during the ordered merge", () => {
+  const expected = [
+    { path: "missing", size: 1, sha256: "a" },
+    { path: "changed", size: 1, sha256: "b" },
+  ];
+  const actual = [
+    { path: "new", size: 1, sha256: "c" },
+    { path: "changed", size: 1, sha256: "d" },
+  ];
+  const differences = { missing: ["missing"], unexpected: ["new"], modified: ["changed"] };
+  assert.deepEqual(compareFiles(expected.values(), new Set(actual)), differences);
+  assert.deepEqual(compareFiles(new Set(expected), actual), differences);
+  assert.deepEqual(compareFiles(expected, actual.values()), differences);
+  assert.throws(() => compareFiles({}, []), TypeError);
+});
+
 test("comparison accepts large frozen inventories without mutating either side", () => {
   const files = Array.from({ length: 10000 }, (_, i) =>
     Object.freeze({ path: "file-" + i, size: i, sha256: "a" }));

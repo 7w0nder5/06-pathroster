@@ -8,10 +8,13 @@ import {
 import { compareManifestPaths } from "./paths.js";
 import { resolveRoot, scanResolvedRoot } from "./scan.js";
 
-function ordered(entries) {
+function ordered(input) {
+  // Consume one-shot iterables once. Sorted arrays already support indexed reads.
+  const entries = Array.isArray(input) ? input : [...input];
   for (let i = 1; i < entries.length; i += 1) {
     if (compareManifestPaths(entries[i - 1].path, entries[i].path) > 0) {
-      return entries.slice().sort((a, b) => compareManifestPaths(a.path, b.path));
+      const copy = entries === input ? entries.slice() : entries;
+      return copy.sort((a, b) => compareManifestPaths(a.path, b.path));
     }
   }
   return entries;
