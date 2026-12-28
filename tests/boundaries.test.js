@@ -394,7 +394,7 @@ test("ordinary files are hashed with a fixed concurrency limit", async (t) => {
   assert.equal(highestActiveReads, HASH_CONCURRENCY);
 });
 
-test("large inventories encode each manifest path once for final ordering", async (t) => {
+test("large inventories need no path encodings for final ordering", async (t) => {
   const { root } = await makeRoot(t);
   const fileCount = 64;
   await Promise.all(Array.from({ length: fileCount }, (_, index) =>
@@ -416,8 +416,8 @@ test("large inventories encode each manifest path once for final ordering", asyn
   }
 
   assert.equal(result.files.length, fileCount);
-  // Name decoding and manifest-path validation each encode once; ordering adds one.
-  assert.equal(fileNameEncodings, fileCount * 3);
+  // Only lossless name decoding and manifest-path validation need byte buffers.
+  assert.equal(fileNameEncodings, fileCount * 2);
   assert.deepEqual(
     result.files.map(({ path }) => path),
     [...result.files.map(({ path }) => path)].sort(compareManifestPaths),

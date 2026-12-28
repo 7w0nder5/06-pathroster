@@ -61,6 +61,20 @@ test("comparison accepts large frozen inventories without mutating either side",
   });
 });
 
+test("merge handles disjoint tails, empty sides and supplementary paths", () => {
+  const rows = (names) => names.map((path) => ({ path, size: 1, sha256: "a" }));
+  const a = rows(["a", "a/file", "\ue000", "😀", "😀/x"]);
+  const b = rows(["a.txt", "a/file", "\ue001", "😀", "😀/y", "😀/z"]);
+  b[3].size++;
+  assert.deepEqual(compareFiles(a, b), {
+    missing: ["a", "\ue000", "😀/x"],
+    unexpected: ["a.txt", "\ue001", "😀/y", "😀/z"],
+    modified: ["😀"],
+  });
+  assert.deepEqual(compareFiles(a, []).missing, a.map((row) => row.path));
+  assert.deepEqual(compareFiles([], b).unexpected, b.map((row) => row.path));
+});
+
 test("creation is deterministic, preserves names, and excludes only root .git", async (t) => {
   const workspace = await temporaryDirectory(t);
   const root = join(workspace, "tree");

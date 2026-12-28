@@ -3,7 +3,7 @@ import { constants, promises as fs } from "node:fs";
 import path from "node:path";
 import { TextDecoder } from "node:util";
 import { PathRosterError, ioFailure, quoted } from "./errors.js";
-import { isInside, validateManifestPath } from "./paths.js";
+import { compareManifestPaths, isInside, validateManifestPath } from "./paths.js";
 
 const HASH_BUFFER_SIZE = 64 * 1024;
 export const HASH_CONCURRENCY = 4;
@@ -308,11 +308,8 @@ export async function resolveRoot(rootInput) {
 export async function scanResolvedRoot(root) {
   const files = [];
   await visitDirectory(root, [], root, files);
-  const orderedFiles = files
-    .map((file) => ({ file, pathBytes: Buffer.from(file.path, "utf8") }))
-    .sort((left, right) => Buffer.compare(left.pathBytes, right.pathBytes))
-    .map(({ file }) => file);
-  return { root, files: orderedFiles };
+  files.sort((left, right) => compareManifestPaths(left.path, right.path));
+  return { root, files };
 }
 
 export async function scanRoot(rootInput) {

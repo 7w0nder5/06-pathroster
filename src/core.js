@@ -8,32 +8,45 @@ import {
 import { compareManifestPaths } from "./paths.js";
 import { resolveRoot, scanResolvedRoot } from "./scan.js";
 
-function sorted(values) {
-  return values.sort(compareManifestPaths);
+function ordered(entries) {
+  for (let i = 1; i < entries.length; i += 1) {
+    if (compareManifestPaths(entries[i - 1].path, entries[i].path) > 0) {
+      return entries.slice().sort((a, b) => compareManifestPaths(a.path, b.path));
+    }
+  }
+  return entries;
 }
 
 export function compareFiles(expectedFiles, actualFiles) {
-  // Both the manifest parser and directory scanner guarantee unique paths.
-  const remaining = new Map();
-  for (const entry of actualFiles) remaining.set(entry.path, entry);
+  // External callers can supply unsorted snapshots. Never reorder their arrays.
+  return compareOrdered(ordered(expectedFiles), ordered(actualFiles));
+}
+
+function compareOrdered(expected, actual) {
   const missing = [];
+  const unexpected = [];
   const modified = [];
-
-  for (const { path, size, sha256 } of expectedFiles) {
-    const actual = remaining.get(path);
-    if (!actual) {
-      missing.push(path);
-      continue;
+  let i = 0;
+  let j = 0;
+  while (i < expected.length && j < actual.length) {
+    const a = expected[i];
+    const b = actual[j];
+    const order = compareManifestPaths(a.path, b.path);
+    if (order < 0) {
+      missing.push(a.path);
+      i += 1;
+    } else if (order > 0) {
+      unexpected.push(b.path);
+      j += 1;
+    } else {
+      if (a.size !== b.size || a.sha256 !== b.sha256) modified.push(a.path);
+      i += 1;
+      j += 1;
     }
-    remaining.delete(path);
-    if (size !== actual.size || sha256 !== actual.sha256) modified.push(path);
   }
-
-  return {
-    missing: sorted(missing),
-    unexpected: sorted([...remaining.keys()]),
-    modified: sorted(modified),
-  };
+  while (i < expected.length) missing.push(expected[i++].path);
+  while (j < actual.length) unexpected.push(actual[j++].path);
+  return { missing, unexpected, modified };
 }
 
 export async function createManifest(rootInput, outputInput) {
@@ -49,5 +62,6 @@ export async function verifyManifest(rootInput, manifestInput) {
   const manifestPath = await resolveManifestInput(root, manifestInput);
   const manifest = parseManifest(await readManifestFile(manifestPath));
   const { files } = await scanResolvedRoot(root);
-  return compareFiles(manifest.files, files);
+  // Both producers guarantee unique paths in increasing UTF-8 byte order.
+  return compareOrdered(manifest.files, files);
 }

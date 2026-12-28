@@ -32,6 +32,8 @@ pathroster --version
 
 ## Detect a same-size edit
 
+When a release renames an entire directory, both the old and new paths can fill the report. Verification walks the two sorted inventories once and appends differences in byte order. The comparison uses constant extra space beyond the input inventories and the report. Scanning still reads every file and stores the inventory.
+
 In a scratch copy, replace one ASCII letter with another after recording the manifest. The byte count stays fixed. The digest changes and the path appears in `modified`. Keep the reference manifest outside the scanned tree.
 
 Run `npm run demo` to execute this failure scenario safely in a temporary directory. It creates and verifies a one-file release, makes a same-size edit, requires verification to exit `1`, and prints the exact `modified` result. The test suite runs the same workflow.

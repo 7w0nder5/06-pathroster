@@ -211,6 +211,19 @@ test("path ordering compares UTF-8 bytes without normalization", () => {
   assert.notEqual("é", "e\u0301");
 });
 
+test("ordering matches raw UTF-8 across scalar boundaries and shared prefixes", () => {
+  const units = ["a", "\u007f", "\u0080", "\u07ff", "\u0800", "\ud7ff",
+    "\ue000", "\uffff", "\u{10000}", "\u{10001}", "\u{10ffff}"];
+  const paths = units.flatMap((prefix) =>
+    [prefix, ...units.map((tail) => prefix + "/" + tail)]);
+  for (const a of paths) {
+    for (const b of paths) {
+      const reference = Buffer.compare(Buffer.from(a), Buffer.from(b));
+      assert.equal(Math.sign(compareManifestPaths(a, b)), reference);
+    }
+  }
+});
+
 test("inside-root checks use resolved platform paths", () => {
   const root = process.platform === "win32" ? "C:\\root" : "/root";
   assert.equal(isInside(root, root), true);
